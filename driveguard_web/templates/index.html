@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DriveGuard AI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet" />
+
+    <style>
+        body {
+            background: radial-gradient(circle at 20% 20%, #00111f, #000);
+            color: #e0f7ff;
+            font-family: 'Orbitron', sans-serif;
+            overflow-x: hidden;
+        }
+
+        .neon-glow {
+            text-shadow: 0 0 15px cyan, 0 0 25px cyan, 0 0 35px cyan;
+        }
+
+        .hud-border {
+            box-shadow: 0 0 25px rgba(0, 255, 255, 0.3),
+                        inset 0 0 15px rgba(0, 255, 255, 0.1);
+        }
+        
+        .shadow-neon-bar {
+            box-shadow: 0 0 10px rgba(0, 255, 255, 0.7);
+        }
+
+        .scan-line {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 2px;
+            background: rgba(0, 255, 255, 0.3);
+            animation: scan 3s linear infinite;
+        }
+
+        @keyframes scan {
+            0% { top: 0; }
+            100% { top: 100%; }
+        }
+
+        #aiStatus {
+            transition: all 0.4s ease;
+            font-weight: bold;
+            letter-spacing: 1px;
+        }
+
+        footer {
+            color: #7fdfff;
+            text-shadow: 0 0 5px #00ffff55;
+        }
+
+        canvas#particleCanvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            z-index: -1;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+        }
+
+        /* Popup Alert */
+        #popupAlert {
+            display: none;
+            background-color: #1a000d;
+            color: #ff4d4d; 
+            border: 2px solid #ff4d4d; 
+            border-radius: 0.5rem;
+            padding: 2rem 1rem; 
+            font-weight: bold;
+            font-size: 1.5rem; 
+            text-align: center;
+            width: 100%;
+            max-width: 100%;
+            z-index: 50;
+            box-shadow: 0 0 15px #ff4d4d;
+            margin-top: 1.5rem; 
+            min-height: 8rem; 
+            align-items: center;
+            justify-content: center;
+        }
+
+        @keyframes pulseAlert {
+            0%, 100% { box-shadow: 0 0 20px #ff4d4d; }
+            50% { box-shadow: 0 0 40px #ff4d4d; }
+        }
+
+        /* NEW: VIBRATION (SHAKE) EFFECT */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-5px); }
+            40%, 80% { transform: translateX(5px); }
+        }
+        .vibrate {
+            animation: shake 0.5s ease-in-out infinite alternate; /* Shakes for 0.5s repeatedly */
+        }
+    </style>
+</head>
+
+<body class="flex flex-col items-center min-h-screen px-4 pt-8 pb-10 text-center relative" id="mainBody">
+
+    <canvas id="particleCanvas"></canvas>
+
+    <header class="w-full max-w-7xl mb-8 px-2">
+        <h1 class="text-5xl font-bold neon-glow tracking-widest">
+            DRIVEGUARD <span class="text-cyan-400">AI</span>
+        </h1>
+        <p class="text-cyan-200 text-sm uppercase tracking-[0.3em]">
+            Intelligent Driver Monitoring System
+        </p>
+    </header>
+
+    <main class="w-full max-w-7xl flex flex-col lg:flex-row gap-6 mb-8 px-2">
+        
+        <div class="lg:w-1/2 w-full">
+            <div class="relative w-full h-full min-h-[70vh] bg-gray-900/40 backdrop-blur-lg rounded-3xl p-4 hud-border border border-cyan-400/30 flex flex-col">
+                <div class="relative overflow-hidden rounded-2xl flex-grow flex items-center justify-center">
+                    <img src="{{ url_for('video_feed') }}" class="w-full h-full rounded-2xl border border-cyan-500/20 object-contain" id="cameraFeed" alt="Live Camera Feed">
+                    <div class="scan-line"></div>
+                    <div class="absolute bottom-4 right-4 bg-pink-500/20 px-3 py-1 rounded-md text-xs tracking-widest">
+                        Status: <span id="aiStatus">Initializing...</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="lg:w-1/2 w-full flex flex-col space-y-6 min-h-[70vh]">
+
+            <div class="bg-gray-900/40 backdrop-blur-lg rounded-2xl p-4 hud-border border border-cyan-400/30 flex-shrink-0">
+                <h2 class="text-xl text-cyan-400 mb-4 tracking-widest">DRIVER SAFETY RATING (MAX 1000)</h2>
+                <div class="flex items-center space-x-4">
+                    <span id="scoreValue" class="text-3xl font-bold neon-glow w-24 text-left">1000</span>
+                    <div class="flex-grow h-6 bg-gray-700 rounded-full overflow-hidden border border-cyan-500/50">
+                        <div id="safetyBar" class="h-full transition-all duration-500 shadow-neon-bar" 
+                                style="width: 100%; background-image: linear-gradient(to right, #00ff7f, #00ffff);"></div>
+                    </div>
+                    <span class="text-sm uppercase text-cyan-200">Points</span>
+                </div>
+            </div>
+
+            <div id="popupAlert" class="flex-shrink-0">⚠️ <span id="popupText">Alert!</span></div>
+
+            <div class="flex-grow"></div>
+        </div>
+    </main>
+    
+    <section class="w-full max-w-7xl mt-6 px-2">
+        <h2 class="text-2xl font-bold neon-glow mb-4 text-left">SYSTEM DIAGNOSTICS</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-cyan-200">
+            
+            <div class="bg-gray-800/40 px-4 py-5 rounded-xl border border-cyan-500/20 shadow-lg text-center hud-border">
+                <h3 class="text-cyan-400 text-xl mb-1">Driver Focus</h3>
+                <p class="text-sm">AI-Based Eye & Face Recognition</p>
+            </div>
+            
+            <div class="bg-gray-800/40 px-4 py-5 rounded-xl border border-cyan-500/20 shadow-lg text-center hud-border">
+                <h3 class="text-cyan-400 text-xl mb-1">AI Processing</h3>
+                <p class="text-sm">Real-Time Frame Analysis (FPS TBD)</p>
+            </div>
+            
+            <div class="bg-gray-800/40 px-4 py-5 rounded-xl border border-cyan-500/20 shadow-lg text-center hud-border">
+                <h3 class="text-cyan-400 text-xl mb-1">System Health</h3>
+                <p class="text-sm">Running Smoothly (100% Up-time)</p>
+            </div>
+            
+            <div class="bg-gray-800/40 px-4 py-5 rounded-xl border border-cyan-500/20 shadow-lg text-center hud-border">
+                <h3 class="text-cyan-400 text-xl mb-1">Last Alert</h3>
+                <p id="lastAlertTime" class="text-lg font-bold">--</p>
+            </div>
+            
+        </div>
+    </section>
+
+    <footer class="mt-10 text-xs">
+        <p>© 2025 DriveGuard AI | Powered by Flask & OpenCV</p>
+    </footer>
+
+    <script>
+        // ==============================
+        // Driver Status & HUD Popup Logic
+        // ==============================
+
+        const aiStatus = document.getElementById("aiStatus");
+        const popup = document.getElementById("popupAlert");
+        const mainBody = document.getElementById("mainBody"); // Reference to body for shake effect
+        const popupText = document.getElementById("popupText");
+        const scoreValue = document.getElementById("scoreValue");
+        const safetyBar = document.getElementById("safetyBar");
+        const lastAlertTimeElement = document.getElementById("lastAlertTime");
+        let popupTimeout = null; 
+        let currentAlertStatus = ""; 
+        let shakeDuration = 1000; // 1 second shake duration
+
+        // Connect to Flask SSE for live status updates
+        const evtSource = new EventSource(window.location.origin + "/status_stream");
+
+        evtSource.onmessage = (event) => {
+            const dataObject = JSON.parse(event.data);
+            const data = dataObject.status;
+            const score = dataObject.score;
+            const vibrate = dataObject.vibrate; // NEW: Vibration flag
+
+            // Update AI Status text
+            aiStatus.textContent = data;
+
+            // --- Score and Bar Update ---
+            scoreValue.textContent = Math.floor(score);
+            const scorePercentage = Math.max(0, Math.min(100, score / 10.0)); 
+            safetyBar.style.width = `${scorePercentage}%`;
+            
+            let barGlowColor = 'rgba(0, 255, 255, 0.7)';
+            
+            if (scorePercentage > 75) {
+                safetyBar.style.backgroundImage = 'linear-gradient(to right, #00ff7f, #00ffff)';
+            } else if (scorePercentage > 40) {
+                safetyBar.style.backgroundImage = 'linear-gradient(to right, #ffbb00, #ff8c00)';
+                barGlowColor = 'rgba(255, 140, 0, 0.7)';
+            } else {
+                safetyBar.style.backgroundImage = 'linear-gradient(to right, #ff4500, #ff0000)';
+                barGlowColor = 'rgba(255, 0, 0, 0.7)';
+            }
+            safetyBar.style.boxShadow = `0 0 10px ${barGlowColor}`;
+            
+            // --- Alert Logic (All penalties are -25 Pts) ---
+            let showPopup = false;
+            let alertMessage = "";
+
+            if (data.includes("Drowsy") || data.includes("Eyes Closed")) {
+                aiStatus.style.color = "#ff4d4d"; 
+                alertMessage = "⚠️ Drowsiness Detected! (-25 Pts)";
+                showPopup = true;
+            } else if (data.includes("Yawning")) {
+                aiStatus.style.color = "#ff4d4d"; 
+                alertMessage = "😪 Yawning Detected! (-25 Pts)";
+                showPopup = true;
+            } else if (data.includes("Phone")) {
+                aiStatus.style.color = "#ff4d4d";
+                alertMessage = "📱 Phone Usage Detected! (-25 Pts)";
+                showPopup = true;
+            } else if (data.includes("Talking")) {
+                aiStatus.style.color = "#ff4d4d";
+                alertMessage = "💬 Talking Detected! (-25 Pts)";
+                showPopup = true;
+            } else if (data.includes("Face Not Detected")) {
+                aiStatus.style.color = "#ffbb00"; 
+                alertMessage = "❌ Face Not Detected! (-25 Pts)";
+                showPopup = true;
+            } else {
+                aiStatus.style.color = "#00ffcc";
+            }
+
+            // Show or hide popup
+            if (showPopup) {
+                // Only trigger the visual alert if the status has changed
+                if (data !== currentAlertStatus) {
+                    // --- VIBRATION (SHAKE) LOGIC ---
+                    if (vibrate === "VIBRATE") {
+                        mainBody.classList.add('vibrate');
+                        // Stop shaking after shakeDuration
+                        setTimeout(() => {
+                            mainBody.classList.remove('vibrate');
+                        }, shakeDuration);
+                    }
+                    // -------------------------------
+                    
+                    // Update last alert time
+                    const now = new Date();
+                    lastAlertTimeElement.textContent = now.toLocaleTimeString();
+
+                    popupText.textContent = alertMessage;
+                    popup.style.display = "flex";
+                    popup.style.animation = "pulseAlert 1.5s infinite alternate";
+                    currentAlertStatus = data; 
+
+                    // Clear previous timeout and set new 5-second one
+                    clearTimeout(popupTimeout);
+                    popupTimeout = setTimeout(() => {
+                        popup.style.display = "none";
+                        popup.style.animation = "none";
+                        popupTimeout = null; 
+                    }, 5000); // 5-second duration
+                }
+            } else {
+                // Status is "Focused" (or initial)
+                if (popupTimeout) {
+                    // If the backend sends "Focused" while a popup is active, 
+                    // let the timeout finish to ensure the full 5s duration.
+                } else {
+                    // If no alert is active, ensure the popup is hidden and status is reset
+                    popup.style.display = "none";
+                    popup.style.animation = "none";
+                    currentAlertStatus = "";
+                }
+                // Ensure vibration stops if we return to focused state
+                mainBody.classList.remove('vibrate');
+            }
+        };
+        
+        // --- Particle Background (Kept original logic) ---
+        const canvas = document.getElementById('particleCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        const resizeCanvas = () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        };
+        resizeCanvas();
+
+        const particles = Array.from({ length: 50 }, () => ({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            r: Math.random() * 2 + 1,
+            dx: Math.random() * 0.8 - 0.4,
+            dy: Math.random() * 0.8 - 0.4
+        }));
+
+        function drawParticles() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = 'rgba(0, 255, 255, 0.5)';
+            particles.forEach(p => {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+                ctx.fill();
+                p.x += p.dx;
+                p.y += p.dy;
+                if (p.x < 0) p.x = canvas.width;
+                if (p.x > canvas.width) p.x = 0;
+                if (p.y < 0) p.y = canvas.height;
+                if (p.y > canvas.height) p.y = 0;
+            });
+            requestAnimationFrame(drawParticles);
+        }
+        drawParticles();
+
+        window.addEventListener('resize', resizeCanvas);
+    </script>
+</body>
+</html>
