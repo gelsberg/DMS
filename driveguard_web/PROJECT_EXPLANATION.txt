@@ -1,0 +1,617 @@
+================================================================================
+           DRIVEGUARD AI — COMPLETE PROJECT EXPLANATION FOR FINAL REVIEW
+================================================================================
+
+PROJECT NAME  : DriveGuard AI — Intelligent Driver Monitoring System
+TECH STACK    : Python · Flask · OpenCV · MediaPipe · HTML5 Canvas · JavaScript
+PURPOSE       : Real-time AI system that detects dangerous driver behaviour
+                (drowsiness, yawning, distraction, unresponsiveness) through a
+                webcam or uploaded video and alerts the driver with voice,
+                visual cues, and a simulated road dashboard.
+
+================================================================================
+1. WHAT PROBLEM DOES THIS PROJECT SOLVE?
+================================================================================
+
+Road accidents caused by driver fatigue and distraction are one of the leading
+causes of deaths worldwide. DriveGuard AI solves this by:
+
+  - Continuously monitoring the driver's face using a camera
+  - Detecting dangerous states: eyes closing, yawning, looking away, no movement
+  - Immediately alerting the driver with voice messages and visual warnings
+  - Simulating how the car would behave on the road in each situation
+  - Keeping a log of every detection event with a snapshot image
+  - Escalating to an emergency call if the danger level becomes critical
+
+Think of it as a co-pilot that never sleeps and watches the driver at all times.
+
+================================================================================
+2. TECH STACK — WHAT EACH TOOL DOES
+================================================================================
+
+PYTHON (Backend logic)
+  - The entire brain of the system runs in Python
+  - Handles camera access, AI processing, and web serving
+
+FLASK (Web framework)
+  - Serves the web pages (landing, select, monitor, logs)
+  - Streams live video to the browser
+  - Streams real-time status data using Server-Sent Events (SSE)
+  - Handles file uploads and API endpoints
+
+OPENCV (cv2) — Computer Vision library
+  - Opens and reads the camera or video file frame by frame
+  - Flips the webcam image (mirror mode for natural feel)
+  - Resizes frames for faster AI processing
+  - Draws the face mesh landmarks on the video
+  - Encodes frames as JPEG and streams them to the browser
+  - Saves snapshot images when a detection event occurs
+
+MEDIAPIPE FaceMesh — AI Face Tracking
+  - Google's pre-trained AI model
+  - Detects 468 precise landmark points on a human face in real-time
+  - Works for face orientation, eye openness, mouth openness
+  - Runs on a small (320x240) resized frame to save CPU
+
+HTML5 CANVAS — Frontend graphics
+  - Three separate canvas elements:
+      roadCanvas      : 3-lane road simulation with cars
+      dashboardCanvas : Steering wheel, speedometer, warning lights
+      particleCanvas  : Background floating particles
+
+JAVASCRIPT (Frontend)
+  - Receives live status data via SSE every 0.5 seconds
+  - Updates the road simulation, dashboard, and UI in real-time
+  - Draws everything using the Canvas 2D API (no game engine, pure JS)
+
+TAILWINDCSS
+  - Utility-first CSS framework used for layout and styling
+  - Loaded from CDN — no installation needed
+
+================================================================================
+3. SYSTEM ARCHITECTURE — HOW ALL PARTS CONNECT
+================================================================================
+
+                      ┌─────────────────────────────────┐
+                      │         USER'S BROWSER           │
+                      │  Landing → Select → Monitor App  │
+                      └──────────┬──────────┬────────────┘
+                                 │          │
+                    HTTP page    │          │  Two live data streams:
+                    request      │          │  1. /video_feed  (MJPEG stream)
+                                 │          │  2. /status_stream (SSE/JSON)
+                                 │          │
+                      ┌──────────▼──────────▼────────────┐
+                      │           FLASK APP (app.py)      │
+                      │                                   │
+                      │  Routes:                          │
+                      │  /           → landing.html       │
+                      │  /select     → select.html        │
+                      │  /app        → index.html         │
+                      │  /video_feed → MJPEG stream       │
+                      │  /status_stream → SSE stream      │
+                      │  /upload_video → save video file  │
+                      │  /switch_video → change source    │
+                      │  /use_webcam  → back to webcam    │
+                      │  /logs        → logs.html         │
+                      │  /api/logs    → JSON log data     │
+                      └──────────────┬────────────────────┘
+                                     │
+                      ┌──────────────▼────────────────────┐
+                      │         generate_frames()          │
+                      │  (runs in background thread)       │
+                      │                                    │
+                      │  1. Read frame from camera/video   │
+                      │  2. Resize to 320x240             │
+                      │  3. MediaPipe: detect 468 points  │
+                      │  4. Calculate EAR, yaw, mouth     │
+                      │  5. Check thresholds → set status │
+                      │  6. Update emergency_rating        │
+                      │  7. Trigger voice alert if needed  │
+                      │  8. Encode JPEG → yield to stream │
+                      └──────────────┬────────────────────┘
+                                     │
+                      ┌──────────────▼────────────────────┐
+                      │           VideoCamera class        │
+                      │  - Thread-safe frame reading       │
+                      │  - Supports webcam OR video file   │
+                      │  - Auto-loops video files          │
+                      │  - Can restart when source changes │
+                      └────────────────────────────────────┘
+
+================================================================================
+4. THE FIVE DETECTION STATES — HOW EACH IS DETECTED
+================================================================================
+
+── STATE 1: Focused (Normal) ────────────────────────────────────────────────
+  Condition  : All checks pass, no alerts
+  Score      : +1 point per minute (reward for safe driving)
+  Simulation : 60 km/h, centre lane, straight driving
+
+── STATE 2: Drowsy / Eyes Closed ────────────────────────────────────────────
+  Algorithm  : EAR (Eye Aspect Ratio)
+
+  How EAR works:
+    - Uses 6 landmark points around each eye
+    - EAR = (vertical distance1 + vertical distance2) / (2 × horizontal distance)
+    - When eyes are open: EAR ≈ 0.3+
+    - When eyes close: EAR drops below 0.23 (threshold)
+    - Only triggers after eyes are closed for 3+ continuous seconds
+
+  Formula:
+    EAR = (|p2-p6| + |p3-p5|) / (2 × |p1-p4|)
+    where p1..p6 are the 6 eye landmark coordinates
+
+  Threshold  : EAR < 0.23 for 3 seconds
+  Score      : -25 points
+  Simulation : Speed → 28 km/h, hazard lights ON, steering vibration,
+               after 6 seconds automatically changes to right lane to pull over
+  Alert      : Voice message + emergency_rating += 15 (FATAL increase)
+
+── STATE 3: Yawning Detected ────────────────────────────────────────────────
+  Algorithm  : Mouth vertical distance
+
+  How it works:
+    - Tracks landmark 13 (top of inner mouth) and 14 (bottom of inner mouth)
+    - Calculates: mouth_dist = |top.y - bottom.y| in normalised coordinates
+    - If mouth is wide open (yawn): distance exceeds threshold
+    - Only triggers after 2 continuous seconds of open mouth
+
+  Threshold  : mouth_dist > 0.08 for 2 seconds
+  Score      : -25 points
+  Simulation : Speed → 30 km/h, hazard lights ON, slight lateral drift
+  Alert      : Voice message + emergency_rating += 5
+
+── STATE 4: Looking Away ────────────────────────────────────────────────────
+  Algorithm  : Head yaw ratio using nose and eye positions
+
+  How it works:
+    - Uses landmark 1 (nose tip), 33 (left eye outer), 263 (right eye outer)
+    - Calculates distance from nose to left eye corner and nose to right eye corner
+    - yaw_ratio = dist_to_left / dist_to_right
+    - When facing forward: ratio ≈ 1.0 (equal distances)
+    - When turned left:  left dist shrinks → ratio < 0.45
+    - When turned right: right dist shrinks → ratio > 2.2
+    - Only triggers after 5 continuous seconds of looking away
+
+  Threshold  : yaw_ratio < 0.45 OR > 2.2 for 5 seconds
+  Score      : -25 points
+  Simulation : Speed → 30 km/h, hazard lights ON, right lane warning
+  Alert      : Voice message + emergency_rating += 5
+
+── STATE 5: Unresponsive Driver ─────────────────────────────────────────────
+  Algorithm  : Head movement standard deviation over 100 frames
+
+  How it works:
+    - Stores last 100 face centre positions (x, y) in a deque (rolling buffer)
+    - Calculates standard deviation of all 100 positions using NumPy
+    - If std dev in both x and y < 0.002: the driver has not moved their head at all
+    - Only triggers after 10 continuous seconds of zero movement
+    - This catches medical emergencies (unconscious, heart attack, etc.)
+
+  Threshold  : np.std(positions) < 0.002 in both axes for 10 seconds
+  Score      : -25 points
+  Simulation : Speed → 25 km/h, hazard lights ON, max lateral drift,
+               immediately attempts lane change to right to pull over
+  Alert      : Voice message + emergency_rating += 15 (FATAL increase)
+
+── STATE 6: Face Not Detected ───────────────────────────────────────────────
+  Condition  : MediaPipe finds NO face in the frame for 2+ seconds
+  Why useful : Driver could be completely slumped, camera obstructed, etc.
+  Score      : -25 points
+  Simulation : Speed → 30 km/h, hazard lights ON
+  Alert      : Voice message + emergency_rating += 15 (FATAL increase)
+
+================================================================================
+5. EMERGENCY RATING SYSTEM — HOW IT WORKS
+================================================================================
+
+The emergency_rating is a number from 0 to 100 that tracks cumulative danger.
+
+  HOW IT RISES:
+    - Standard alerts (Yawning, Looking Away)  → +5 per trigger
+    - Fatal alerts (Drowsy, No Face, Unresponsive) → +15 per trigger
+
+  HOW IT DECAYS:
+    - Automatically decreases by 0.5 every frame when driver is safe
+    - So a brief alert won't permanently raise the rating
+
+  THRESHOLD:
+    - At 90+ → trigger_emergency_alert() fires
+    - This would: play an alarm sound, call emergency services (placeholder),
+      notify emergency contacts (placeholder)
+    - Has a 5-minute cooldown so it doesn't fire repeatedly
+
+  DISPLAYED ON UI:
+    - A red progress bar "RISK LEVEL" fills up in real-time
+    - Green at low, yellow at medium, red when high
+
+WHY THIS MATTERS:
+  A single 3-second eye closure is not an emergency. But if the driver closes
+  their eyes multiple times in a short period, the rating climbs quickly to 90
+  and then the system treats it as a genuine emergency.
+
+================================================================================
+6. VOICE ALERT SYSTEM
+================================================================================
+
+  - Uses macOS built-in "say" command via subprocess.run(["say", "-r", "175", msg])
+  - 4+ unique messages per detection type (randomly chosen, never repeats same)
+  - Runs in a background thread so it doesn't block video streaming
+  - 15-second cooldown between voice alerts to avoid spamming
+  - Messages are empathetic, not robotic:
+      "Hey, I noticed your eyes closing. Let's find a safe spot to rest soon, okay?"
+
+  WHY SUBPROCESS INSTEAD OF AN AUDIO FILE?
+    - "say" is built into macOS, no extra files needed
+    - Text-to-speech allows unique, varied messages every time
+    - Runs in a daemon thread so Flask stays responsive
+
+================================================================================
+7. VIDEO STREAMING — HOW LIVE VIDEO REACHES THE BROWSER
+================================================================================
+
+TECHNIQUE: MJPEG (Motion JPEG) Multipart Streaming
+
+  - generate_frames() is a Python generator function
+  - It yields one JPEG frame at a time with this HTTP boundary format:
+      --frame\r\n
+      Content-Type: image/jpeg\r\n\r\n
+      [JPEG bytes]
+      \r\n
+  - Flask's Response() with mimetype='multipart/x-mixed-replace; boundary=frame'
+    sends this as a continuous stream
+  - The browser's <img src="/video_feed"> tag reads this stream natively
+  - No JavaScript needed for the video display — the browser handles it
+
+OPTIMISATION:
+  - AI (MediaPipe) runs only every 2nd frame to reduce CPU load
+  - Frames are resized to 320x240 for AI processing (original size for display)
+  - JPEG quality set to 80% (good balance of quality vs. speed)
+
+================================================================================
+8. SERVER-SENT EVENTS (SSE) — HOW STATUS UPDATES REACH THE BROWSER
+================================================================================
+
+TECHNIQUE: Server-Sent Events (one-way push from server to browser)
+
+  - /status_stream route runs an infinite loop
+  - Every 0.5 seconds it sends a JSON object:
+      { "status": "Drowsy", "score": 875, "vibrate": "VIBRATE", "emergency_rating": 42 }
+  - Only sends data when something CHANGED (smart diff check)
+  - Browser listens with:
+      const evtSource = new EventSource("/status_stream");
+      evtSource.onmessage = (event) => { ... update UI ... }
+
+WHY SSE INSTEAD OF WEBSOCKETS?
+  - SSE is simpler — only needs one HTTP connection
+  - It's one-way (server → browser), which is all we need
+  - Built into all modern browsers with zero extra libraries
+  - Flask supports it natively via Response + stream_with_context
+
+================================================================================
+9. ROAD SIMULATION — HOW IT WORKS
+================================================================================
+
+The road simulation is drawn entirely using HTML5 Canvas 2D API — no game engine.
+
+WHAT IT SHOWS:
+  - A 3-lane road drawn with perspective (vanishing point at top centre)
+  - The player's car always visible at the bottom centre
+  - Other AI traffic cars spawning and moving at 35-55 km/h
+  - All cars drawn as top-down aerodynamic shapes with lights
+  - Speed, trajectory, hazard indicators displayed above
+
+KEY STATE VARIABLES (roadSim object):
+  currentSpeed       : actual speed (smoothly lerps toward targetSpeed)
+  targetSpeed        : set by SSE handler based on detection status
+  myLane             : which of the 3 lanes the player car is in (0,1,2)
+  laneChangeProgress : 0.0 (just started) to 1.0 (complete) for smooth transitions
+  lateralOffset      : small drift within lane (simulates imprecise steering)
+  isEmergency        : true → red pulsing overlay on road
+  isVibrating        : true → steering wheel shakes each frame
+  hazardsOn          : true → hazard light icons flash orange
+
+COLLISION AVOIDANCE (checkCollisionAvoidance):
+  - Runs every frame
+  - Scans all other cars in the current lane
+  - SLOW ZONE (420px away): reduce speed to 75% of current
+  - DANGER ZONE (280px away): attempt lane change left or right
+  - If both lanes blocked: emergency brake (reduce speed by 15 km/h)
+  - Always active — even during emergency states
+
+LANE CHANGE ANIMATION:
+  - changeLane() sets laneChangeProgress = 0.0
+  - Each frame it moves 0.035 closer to 1.0 (smooth 0.5s transition)
+  - Car x-position interpolates between old lane and new lane centre
+
+LATERAL DRIFT (realistic, not wild):
+  - All detection states set a targetLateralOffset (max 0.22 = 22% of lane width)
+  - lateralOffset smoothly lerps toward target at 0.8% per frame
+  - Removed the old aggressive sine-wave oscillation that made the car look
+    like it was teleporting left and right
+
+EMERGENCY VISUAL EFFECT:
+  - When isEmergency = true: a semi-transparent red rectangle pulses over the road
+  - Opacity: 0.07 + 0.05 × sin(time) — subtle, not a full red flash
+
+================================================================================
+10. DASHBOARD SIMULATION — WHAT IT SHOWS
+================================================================================
+
+Drawn on dashboardCanvas using Canvas 2D API.
+
+COMPONENTS:
+  - Steering wheel: rotates based on steering angle (input from lane changes)
+    When isVibrating = true: adds Math.sin(Date.now() * 0.08) × 7 degrees each frame
+    This makes the wheel visibly shake — simulating driver loss of control
+
+  - Speedometer: semi-circular gauge showing current speed (0-160 km/h)
+    Green at safe speed, yellow as it drops, red at very slow (emergency)
+
+  - Warning lights panel: row of dashboard indicator icons
+    Each icon lights up based on current state:
+      DROWSY   → eye/drowsiness warning light (orange)
+      YAWN     → fatigue warning light
+      AWAY     → attention warning light
+      NO FACE  → camera/obstruction warning
+      EMERGENCY → flashing red emergency light
+    When hazardsOn = true → orange hazard triangle flashes
+
+================================================================================
+11. PAGES AND USER FLOW
+================================================================================
+
+LANDING PAGE (landing.html)
+  Purpose : Introduction / splash screen
+  Feature : Full-screen canvas animation with Lamborghini driving across
+            the screen from left to right, accelerating with motion blur,
+            white speed streaks, blue glow effects
+  Action  : Car exits screen → automatically redirects to /select
+
+SELECT PAGE (select.html)
+  Purpose : Choose the video input source
+  Feature : Same Lamborghini animation as background (decorative)
+  Options :
+    - Use Webcam (default — live camera monitoring)
+    - Upload video file(s) from your computer
+    - Switch between previously uploaded videos
+  Action  : Click → navigates to /app (monitoring page)
+
+MONITOR PAGE (index.html = /app)
+  Purpose : Main monitoring interface
+  Sections:
+    Left half   : Live camera feed with AI face mesh overlay
+    Right half  : Safety score bar, risk level bar, alert popup, 4 diagnostic cards
+    Bottom 1    : 3-lane road simulation canvas
+    Bottom 2    : Dashboard canvas (steering wheel, speedometer, lights)
+
+LOGS PAGE (logs.html)
+  Purpose : Review all past detection events
+  Shows   : Table of timestamp, status, and snapshot image for each event
+  Filter  : Can filter by detection type
+  Clear   : Button to delete all logs and snapshot images
+
+================================================================================
+12. LAMBORGHINI ANIMATION — HOW IT'S DRAWN
+================================================================================
+
+The Lamborghini is drawn using pure Canvas 2D drawing commands — no images.
+
+KEY TECHNIQUE — ctx.scale(-scale, scale):
+  - This mirrors the x-axis
+  - All coordinates are designed as if the car faces LEFT in local space
+  - After scale(-1, 1) they appear facing RIGHT on screen
+  - This is a standard technique for mirroring asymmetric shapes
+
+WHAT IS DRAWN:
+  1. White speed streaks (behind car, motion blur effect)
+  2. Blue ground glow (radial gradient under the car)
+  3. Rear spoiler (two angled struts + flat wing — Lamborghini active aero)
+  4. MAIN BODY — blue fill (rgba 20,75,215) with cyan-blue outline
+     Path: front splitter → long hood → steep A-pillar → short roof →
+           C-pillar → rear haunch → tail → rear wheel arch → sill →
+           front wheel arch → underbody → close path
+  5. WHITE windshield (rgba 255,255,255,0.90)
+  6. Dark tinted side window
+  7. Two side air intakes (Lamborghini signature black panels with vent slats)
+  8. Headlights (angular bright yellow-white strips)
+  9. Tail lights (narrow red LED strip)
+  10. Roof air scoop (circular — Lamborghini Revuelto detail)
+  11. Two wheels: dark tyre + 10-spoke silvery-blue rims + yellow brake calipers
+
+ANIMATION LOOP (runCarAnim):
+  - carX starts at -260 (off left edge), moves right at up to 42px per frame
+  - carSpeed accelerates each frame (smooth ramp up from 0)
+  - Background semi-transparent fill creates motion blur trail effect
+  - Road and dashed centre line scroll based on car position
+  - When carX exceeds canvas width: redirect to /select
+
+================================================================================
+13. KEY PYTHON CLASSES AND FUNCTIONS — EXPLAINED
+================================================================================
+
+VideoCamera class:
+  - Manages camera access in a background thread
+  - Uses a threading.Lock to safely share the latest frame
+  - Supports webcam (index 0,1,2) or video file
+  - Video files loop automatically (resets position when video ends)
+  - restart() method: closes old source, opens new one (used when switching video)
+
+eye_aspect_ratio(eye_points):
+  - Takes 6 (x,y) tuples for one eye's landmarks
+  - Applies the EAR formula
+  - Called for both left and right eye, then averaged
+
+generate_frames():
+  - Python generator (uses "yield" not "return")
+  - Runs forever in a loop
+  - Every 2 frames: runs MediaPipe AI analysis
+  - Updates global variables: driver_status, driver_score, emergency_rating
+  - Yields JPEG bytes for the MJPEG stream
+
+play_alert_sequence(status, ...):
+  - Checks cooldown (15 second minimum between alerts)
+  - Picks a random voice message (avoids repeating last one)
+  - Spawns a daemon thread to run the "say" command
+  - Saves a snapshot image to static/logs/
+  - Returns True if alert fired, False if on cooldown
+
+trigger_emergency_alert():
+  - Fires when emergency_rating >= 90
+  - 5-minute cooldown between emergency triggers
+  - Placeholder functions for calling 911 and notifying contacts
+  - In production: would integrate Twilio API for actual calls/SMS
+
+================================================================================
+14. DATA FLOW — ONE COMPLETE CYCLE
+================================================================================
+
+1. Camera captures frame 30fps
+2. VideoCamera.update() stores frame safely behind a thread lock
+3. generate_frames() reads frame, runs every 2nd frame through MediaPipe
+4. MediaPipe returns 468 face landmarks (x,y,z normalised coordinates)
+5. Python calculates: EAR, yaw_ratio, mouth_dist, head_movement_std
+6. Compares to thresholds → sets current_frame_status
+7. Updates emergency_rating (decay + any increase)
+8. If status != "Focused": triggers voice alert on background thread
+9. Updates global driver_status, driver_score, emergency_rating
+10. Encodes frame as JPEG → yields to /video_feed stream (browser shows video)
+11. Separately: /status_stream loop sees globals changed → sends SSE JSON
+12. Browser receives SSE → evtSource.onmessage fires
+13. JavaScript updates:
+      - AI status text + colour
+      - Safety score bar
+      - Emergency risk bar
+      - roadSim.targetSpeed, isEmergency, isVibrating, hazardsOn, targetLateralOffset
+14. Road simulation animation loop reads roadSim → redraws canvas every frame
+15. Dashboard animation loop redraws steering wheel, speedometer, warning lights
+
+================================================================================
+15. POSSIBLE REVIEW QUESTIONS AND HOW TO ANSWER THEM
+================================================================================
+
+Q: What is MediaPipe and why did you use it?
+A: MediaPipe is Google's open-source AI framework for real-time perception tasks.
+   We use its FaceMesh model which detects 468 facial landmarks on a face in
+   real-time, even on a standard laptop. We chose it because it is pre-trained,
+   fast, accurate, and free — we didn't need to train our own neural network.
+
+Q: What is EAR and how does it detect drowsiness?
+A: EAR stands for Eye Aspect Ratio. It's a mathematical formula that computes
+   the ratio of the eye's vertical opening to its horizontal width using 6
+   landmark points. When eyes are open it's around 0.3+. When eyes close,
+   it drops below 0.23. If it stays below 0.23 for 3 or more seconds, we
+   classify the driver as drowsy. The key insight is that both eyes closing
+   simultaneously is always drowsiness, not a blink.
+
+Q: How does the system detect if a driver is looking away?
+A: We use the head yaw ratio — the ratio of the distance from the nose tip to
+   the left eye corner versus the right eye corner. When the head is straight,
+   both distances are equal (ratio ≈ 1.0). When the driver turns their head,
+   one distance shrinks. If the ratio goes below 0.45 or above 2.2 for over
+   5 seconds, the driver is classified as looking away from the road.
+
+Q: How does the unresponsive driver detection work?
+A: We store the last 100 face centre x,y positions in a rolling deque (buffer).
+   Using NumPy, we calculate the standard deviation of all 100 positions.
+   If the standard deviation is below 0.002 in both axes — meaning the face
+   has barely moved at all — for over 10 seconds, the driver is classified as
+   unresponsive. This could mean they are unconscious or having a medical event.
+
+Q: What is Server-Sent Events and why use it over WebSockets?
+A: SSE is a protocol where the server continuously pushes data to the browser
+   over a single HTTP connection. We use it to send status updates every 0.5
+   seconds. We chose SSE over WebSockets because our communication is one-way
+   (server → browser only), SSE is simpler to implement in Flask, and it is
+   natively supported by all browsers without any extra libraries.
+
+Q: What is MJPEG streaming and how does the live video work?
+A: MJPEG (Motion JPEG) works by sending individual JPEG images in a rapid
+   sequence inside one continuous HTTP response with a multipart boundary.
+   Flask's generate_frames() yields each encoded JPEG frame. The browser's
+   <img> tag can read this stream natively. It's like a GIF but continuous.
+   No JavaScript is needed — the browser handles video display automatically.
+
+Q: How does the emergency rating system work?
+A: It is a 0-100 scale that accumulates based on how many danger detections
+   occur. Standard alerts (yawn, looking away) add 5 points. Fatal alerts
+   (eyes closed, no face, unresponsive) add 15 points. Each frame, the rating
+   naturally decays by 0.5 when the driver is safe. When it reaches 90, an
+   emergency alert fires. This prevents false positives from a single event
+   while catching genuinely dangerous patterns.
+
+Q: How does the road simulation know when to slow down or change lanes?
+A: The frontend listens to the SSE status updates. When a dangerous state is
+   detected, it sets roadSim.targetSpeed (e.g., 28 for drowsy). The animation
+   loop smoothly lerps currentSpeed toward targetSpeed each frame. Separately,
+   checkCollisionAvoidance() scans all other cars every frame — if one is
+   within 280px, it triggers an automatic lane change. If no lane is free,
+   it emergency brakes.
+
+Q: Why use threading in the VideoCamera class?
+A: Camera I/O is slow. If we read frames in the same thread as the AI
+   processing and JPEG encoding, the system would stall waiting for each
+   frame. By using a background thread to continuously capture frames into
+   a shared buffer (with a threading.Lock for safety), the main processing
+   thread always has the latest frame immediately available. This makes the
+   system significantly faster and more responsive.
+
+Q: What would you add if you had more time?
+A:
+   1. Twilio API integration for real emergency calls and SMS
+   2. GPS location tagging on detection logs
+   3. Mobile app version with the phone camera as input
+   4. Machine learning model trained on driver-specific baselines
+      (some people naturally have lower EAR than others)
+   5. Alcohol/drug impairment detection using reaction time tests
+   6. Cloud storage for logs and fleet monitoring dashboard
+   7. Heart rate monitoring integration via smartwatch API
+
+Q: What are the limitations of this system?
+A:
+   1. Lighting dependent — works poorly in very dark or bright conditions
+   2. Only detects one face (max_num_faces=1 in FaceMesh)
+   3. Glasses, sunglasses, or face masks can reduce accuracy
+   4. Emergency contact calls are placeholders, not real
+   5. Requires a forward-facing camera correctly positioned
+   6. High CPU usage if run without the frame-skipping optimisation
+
+================================================================================
+16. FILE STRUCTURE
+================================================================================
+
+driveguard_web/
+│
+├── app.py                    ← Flask backend — all Python logic
+│
+├── templates/
+│   ├── landing.html          ← Page 1: Intro animation + Lamborghini
+│   ├── select.html           ← Page 2: Choose video source
+│   ├── index.html            ← Page 3: Main monitoring app
+│   └── logs.html             ← Page 4: Detection history
+│
+├── static/
+│   ├── style.css             ← Global CSS styles (HUD theme)
+│   ├── audio/                ← Sound files (emergency_alarm.mp3, etc.)
+│   ├── uploads/              ← User-uploaded test videos (auto-created)
+│   └── logs/                 ← Detection snapshot images (auto-created)
+│
+└── PROJECT_EXPLANATION.txt   ← This file
+
+================================================================================
+17. QUICK SUMMARY (3-SENTENCE ELEVATOR PITCH)
+================================================================================
+
+DriveGuard AI is a real-time driver monitoring system that uses computer vision
+and AI to detect when a driver is drowsy, distracted, or unresponsive through
+a standard webcam. It analyses facial landmarks 30 times per second to measure
+eye closure, head direction, yawning, and movement — then immediately alerts
+the driver with voice messages, updates a live safety score, and visualises
+the danger with a road simulation and dashboard. If the cumulative danger level
+crosses a critical threshold, it is designed to automatically alert emergency
+services and contacts to potentially save the driver's life.
+
+================================================================================
+                        END OF PROJECT EXPLANATION
+================================================================================

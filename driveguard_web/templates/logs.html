@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DriveGuard AI — Detection Logs</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+    <style>
+        .log-badge {
+            display: inline-block;
+            font-size: 0.6rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            padding: 0.2rem 0.55rem;
+            border-radius: 999px;
+            white-space: nowrap;
+        }
+        .badge-drowsy   { background: rgba(255,77,77,0.18);  color: #ff6b6b; border: 1px solid rgba(255,77,77,0.4); }
+        .badge-yawning  { background: rgba(255,187,0,0.15);  color: #ffcc33; border: 1px solid rgba(255,187,0,0.35); }
+        .badge-looking  { background: rgba(255,140,0,0.15);  color: #ffaa44; border: 1px solid rgba(255,140,0,0.35); }
+        .badge-noface   { background: rgba(180,100,255,0.15);color: #cc88ff; border: 1px solid rgba(180,100,255,0.35); }
+        .badge-unresponsive { background: rgba(255,0,0,0.2); color: #ff4444; border: 1px solid rgba(255,0,0,0.5); }
+        .badge-default  { background: rgba(0,255,247,0.1);   color: #00fff7; border: 1px solid rgba(0,255,247,0.3); }
+
+        .thumb-wrap {
+            width: 80px; height: 56px;
+            border-radius: 6px;
+            overflow: hidden;
+            border: 1px solid rgba(0,255,247,0.2);
+            cursor: pointer;
+            flex-shrink: 0;
+            background: #050d12;
+            transition: border-color 0.2s;
+        }
+        .thumb-wrap:hover { border-color: rgba(0,255,247,0.7); }
+        .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; }
+
+        .log-row {
+            display: grid;
+            grid-template-columns: 80px 1fr auto auto;
+            align-items: center;
+            gap: 1rem;
+            padding: 0.75rem 1rem;
+            border-bottom: 1px solid rgba(0,255,247,0.06);
+            transition: background 0.15s;
+        }
+        .log-row:hover { background: rgba(0,255,247,0.04); }
+        .log-row:last-child { border-bottom: none; }
+
+        /* Image modal */
+        #imgModal {
+            display: none;
+            position: fixed; inset: 0;
+            background: rgba(0,0,0,0.85);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(6px);
+        }
+        #imgModal.open { display: flex; }
+        #modalImg {
+            max-width: 90vw; max-height: 85vh;
+            border-radius: 12px;
+            border: 1px solid rgba(0,255,247,0.3);
+            box-shadow: 0 0 40px rgba(0,255,247,0.15);
+        }
+        #modalClose {
+            position: absolute; top: 1.5rem; right: 1.5rem;
+            color: rgba(0,255,247,0.7);
+            cursor: pointer;
+            transition: color 0.2s;
+        }
+        #modalClose:hover { color: #fff; }
+
+        .empty-state {
+            display: flex; flex-direction: column; align-items: center;
+            gap: 1rem; padding: 4rem 1rem; color: rgba(0,255,247,0.35);
+        }
+        .empty-state i { width: 3rem; height: 3rem; }
+
+        .log-table-header {
+            display: grid;
+            grid-template-columns: 80px 1fr auto auto;
+            gap: 1rem;
+            padding: 0.5rem 1rem;
+            border-bottom: 1px solid rgba(0,255,247,0.15);
+            font-size: 0.6rem;
+            font-weight: 700;
+            letter-spacing: 0.15em;
+            text-transform: uppercase;
+            color: rgba(0,255,247,0.5);
+        }
+
+        .sort-btn {
+            display: inline-flex; align-items: center; gap: 0.35rem;
+            font-size: 0.58rem; font-weight: 700; letter-spacing: 0.12em;
+            text-transform: uppercase; cursor: pointer;
+            padding: 0.25rem 0.65rem; border-radius: 999px;
+            border: 1px solid rgba(0,255,247,0.2);
+            color: rgba(0,255,247,0.55);
+            background: transparent;
+            transition: all 0.2s;
+            font-family: inherit;
+        }
+        .sort-btn:hover, .sort-btn.active {
+            border-color: rgba(0,255,247,0.5);
+            color: #00fff7;
+            background: rgba(0,255,247,0.07);
+        }
+        .sort-btn.active { box-shadow: 0 0 8px rgba(0,255,247,0.2); }
+
+        .filter-select {
+            font-family: inherit;
+            font-size: 0.58rem; font-weight: 700; letter-spacing: 0.1em;
+            text-transform: uppercase;
+            background: rgba(0,20,35,0.8);
+            border: 1px solid rgba(0,255,247,0.2);
+            color: rgba(0,255,247,0.55);
+            border-radius: 999px;
+            padding: 0.25rem 0.75rem;
+            cursor: pointer;
+            outline: none;
+            transition: border-color 0.2s, color 0.2s;
+        }
+        .filter-select:focus, .filter-select:hover {
+            border-color: rgba(0,255,247,0.5);
+            color: #00fff7;
+        }
+
+        .th-sort {
+            cursor: pointer; user-select: none;
+            display: inline-flex; align-items: center; gap: 0.3rem;
+            transition: color 0.2s;
+        }
+        .th-sort:hover { color: #00fff7; }
+        .th-sort.asc::after  { content: ' ↑'; }
+        .th-sort.desc::after { content: ' ↓'; }
+    </style>
+</head>
+
+<body class="flex flex-col items-center min-h-screen px-4 pt-8 pb-10 text-center relative" id="mainBody">
+    <canvas id="particleCanvas"></canvas>
+
+    <!-- Header -->
+    <header class="w-full max-w-5xl mb-8 px-2">
+        <h1 class="glow-title">
+            DRIVEGUARD <span class="text-cyan-400">AI</span>
+        </h1>
+        <p class="text-cyan-200 text-sm uppercase tracking-[0.3em] mt-2">
+            Detection Logs
+        </p>
+        <nav class="flex justify-center gap-4 mt-3">
+            <a href="/app" class="flex items-center gap-1.5 text-xs uppercase tracking-widest text-cyan-500 hover:text-cyan-300 transition">
+                <i data-lucide="arrow-left" style="width:13px;height:13px;"></i> Dashboard
+            </a>
+            <a href="/select" class="flex items-center gap-1.5 text-xs uppercase tracking-widest text-cyan-500 hover:text-cyan-300 transition">
+                <i data-lucide="video" style="width:13px;height:13px;"></i> Select Source
+            </a>
+        </nav>
+    </header>
+
+    <!-- Main panel -->
+    <main class="w-full max-w-5xl px-2 mb-10">
+        <div class="hud-panel p-0 overflow-hidden">
+
+            <!-- Panel header -->
+            <div class="flex items-center justify-between px-5 py-4" style="border-bottom:1px solid rgba(0,255,247,0.12);">
+                <div class="flex items-center gap-3">
+                    <i data-lucide="clipboard-list" style="width:1.1rem;height:1.1rem;color:var(--clr-primary);"></i>
+                    <span class="text-xs font-bold uppercase tracking-[0.2em] text-cyan-400">Event Log</span>
+                    <span id="logCount" class="text-xs text-cyan-700 font-normal">0 events</span>
+                </div>
+                <div class="flex items-center gap-3">
+                    <div class="flex items-center gap-1.5 text-xs text-cyan-600">
+                        <span class="live-dot" style="display:inline-block;"></span>
+                        <span>Auto-refresh</span>
+                    </div>
+                    <button id="clearBtn"
+                        class="flex items-center gap-1.5 text-xs uppercase tracking-widest text-red-400 border border-red-900 rounded px-3 py-1.5 hover:bg-red-950 transition">
+                        <i data-lucide="trash-2" style="width:13px;height:13px;"></i>
+                        Clear All
+                    </button>
+                </div>
+            </div>
+
+            <!-- Sort & Filter toolbar -->
+            <div class="flex flex-wrap items-center gap-2 px-5 py-3" style="border-bottom:1px solid rgba(0,255,247,0.08); background:rgba(0,255,247,0.02);">
+                <span class="text-xs text-cyan-700 uppercase tracking-widest mr-1">Sort:</span>
+                <button class="sort-btn active" id="sortNewest">
+                    <i data-lucide="arrow-down" style="width:10px;height:10px;"></i> Newest
+                </button>
+                <button class="sort-btn" id="sortOldest">
+                    <i data-lucide="arrow-up" style="width:10px;height:10px;"></i> Oldest
+                </button>
+                <button class="sort-btn" id="sortType">
+                    <i data-lucide="tag" style="width:10px;height:10px;"></i> Type A–Z
+                </button>
+
+                <div class="ml-auto flex items-center gap-2">
+                    <span class="text-xs text-cyan-700 uppercase tracking-widest">Filter:</span>
+                    <select id="typeFilter" class="filter-select">
+                        <option value="">All Types</option>
+                        <option value="Drowsy">Drowsy / Eyes Closed</option>
+                        <option value="Yawning">Yawning</option>
+                        <option value="Looking">Looking Away</option>
+                        <option value="Face Not">Face Not Detected</option>
+                        <option value="Unresponsive">Unresponsive</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Table header -->
+            <div class="log-table-header text-left">
+                <span>Capture</span>
+                <span class="th-sort" id="thType">Detection Type</span>
+                <span class="th-sort" id="thDate">Date</span>
+                <span class="th-sort" id="thTime">Time</span>
+            </div>
+
+            <!-- Log rows -->
+            <div id="logBody">
+                <div class="empty-state">
+                    <i data-lucide="eye-off"></i>
+                    <p class="text-sm uppercase tracking-widest">No detections yet</p>
+                    <p class="text-xs">Events will appear here when the system detects drowsiness, yawning, or distraction</p>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <footer class="mt-4 text-xs">
+        <p>© 2025 DriveGuard AI &nbsp;|&nbsp; Powered by Flask &amp; OpenCV</p>
+    </footer>
+
+    <!-- Image Modal -->
+    <div id="imgModal" role="dialog" aria-modal="true">
+        <button id="modalClose" aria-label="Close">
+            <i data-lucide="x-circle" style="width:2rem;height:2rem;"></i>
+        </button>
+        <img id="modalImg" src="" alt="Detection capture" />
+    </div>
+
+    <script>
+        // ── Particles ──
+        const particleCanvas = document.getElementById('particleCanvas');
+        const particleCtx    = particleCanvas.getContext('2d');
+        const particles = Array.from({ length: 35 }, () => ({
+            x: Math.random() * 1000, y: Math.random() * 1000,
+            dx: Math.random() - 0.5, dy: Math.random() - 0.5
+        }));
+        function drawParticles() {
+            particleCanvas.width = window.innerWidth;
+            particleCanvas.height = window.innerHeight;
+            particleCtx.clearRect(0, 0, particleCanvas.width, particleCanvas.height);
+            particleCtx.fillStyle = 'rgba(0,255,247,0.18)';
+            particles.forEach(p => {
+                particleCtx.beginPath();
+                particleCtx.arc(p.x % particleCanvas.width, p.y % particleCanvas.height, 2, 0, Math.PI * 2);
+                particleCtx.fill();
+                p.x += p.dx; p.y += p.dy;
+            });
+            requestAnimationFrame(drawParticles);
+        }
+        drawParticles();
+
+        // ── Badge helper ──
+        function badgeClass(status) {
+            if (status.includes('Drowsy') || status.includes('Eyes')) return 'badge-drowsy';
+            if (status.includes('Yawning'))   return 'badge-yawning';
+            if (status.includes('Looking'))   return 'badge-looking';
+            if (status.includes('Face Not'))  return 'badge-noface';
+            if (status.includes('Unresponsive')) return 'badge-unresponsive';
+            return 'badge-default';
+        }
+
+        // ── Modal ──
+        const modal      = document.getElementById('imgModal');
+        const modalImg   = document.getElementById('modalImg');
+        const modalClose = document.getElementById('modalClose');
+
+        function openModal(src) { modalImg.src = src; modal.classList.add('open'); }
+        modalClose.addEventListener('click', () => modal.classList.remove('open'));
+        modal.addEventListener('click', e => { if (e.target === modal) modal.classList.remove('open'); });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') modal.classList.remove('open'); });
+
+        // ── Sort / filter state ──
+        let allLogs   = [];
+        let sortKey   = 'newest'; // newest | oldest | type | date | time
+        let sortDir   = 'asc';    // used only for th-sort columns
+        let filterVal = '';
+
+        function applyAndRender() {
+            let data = [...allLogs];
+
+            // Filter
+            if (filterVal) data = data.filter(e => e.status.includes(filterVal));
+
+            // Sort
+            if (sortKey === 'newest') {
+                data.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+            } else if (sortKey === 'oldest') {
+                data.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+            } else if (sortKey === 'type') {
+                data.sort((a, b) => (sortDir === 'asc' ? 1 : -1) * a.status.localeCompare(b.status));
+            } else if (sortKey === 'date') {
+                data.sort((a, b) => (sortDir === 'asc' ? 1 : -1) * a.date.localeCompare(b.date));
+            } else if (sortKey === 'time') {
+                data.sort((a, b) => (sortDir === 'asc' ? 1 : -1) * a.time.localeCompare(b.time));
+            }
+
+            renderLogs(data);
+            updateSortUI();
+        }
+
+        function updateSortUI() {
+            ['sortNewest','sortOldest','sortType'].forEach(id => {
+                document.getElementById(id).classList.remove('active');
+            });
+            ['thType','thDate','thTime'].forEach(id => {
+                const el = document.getElementById(id);
+                el.classList.remove('asc','desc');
+            });
+
+            if (sortKey === 'newest') document.getElementById('sortNewest').classList.add('active');
+            else if (sortKey === 'oldest') document.getElementById('sortOldest').classList.add('active');
+            else if (sortKey === 'type')  {
+                document.getElementById('sortType').classList.add('active');
+                document.getElementById('thType').classList.add(sortDir);
+            } else if (sortKey === 'date') {
+                document.getElementById('thDate').classList.add(sortDir);
+            } else if (sortKey === 'time') {
+                document.getElementById('thTime').classList.add(sortDir);
+            }
+        }
+
+        function setSortKey(key) {
+            if (sortKey === key && key !== 'newest' && key !== 'oldest') {
+                sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+            } else {
+                sortKey = key;
+                sortDir = 'asc';
+            }
+            applyAndRender();
+        }
+
+        document.getElementById('sortNewest').addEventListener('click', () => setSortKey('newest'));
+        document.getElementById('sortOldest').addEventListener('click', () => setSortKey('oldest'));
+        document.getElementById('sortType').addEventListener('click', () => setSortKey('type'));
+        document.getElementById('thType').addEventListener('click', () => setSortKey('type'));
+        document.getElementById('thDate').addEventListener('click', () => setSortKey('date'));
+        document.getElementById('thTime').addEventListener('click', () => setSortKey('time'));
+
+        document.getElementById('typeFilter').addEventListener('change', e => {
+            filterVal = e.target.value;
+            applyAndRender();
+        });
+
+        // ── Render ──
+        function renderLogs(logs) {
+            const body  = document.getElementById('logBody');
+            const count = document.getElementById('logCount');
+            const total = filterVal
+                ? `${logs.length} of ${allLogs.length} event${allLogs.length !== 1 ? 's' : ''}`
+                : `${logs.length} event${logs.length !== 1 ? 's' : ''}`;
+            count.textContent = total;
+
+            if (!logs.length) {
+                body.innerHTML = `
+                    <div class="empty-state">
+                        <i data-lucide="eye-off" style="width:3rem;height:3rem;"></i>
+                        <p class="text-sm uppercase tracking-widest">${allLogs.length ? 'No matches for this filter' : 'No detections yet'}</p>
+                        <p class="text-xs">${allLogs.length ? 'Try a different filter or sort option' : 'Events will appear here when the system detects drowsiness, yawning, or distraction'}</p>
+                    </div>`;
+                lucide.createIcons({ nodes: body.querySelectorAll('[data-lucide]') });
+                return;
+            }
+
+            body.innerHTML = logs.map(entry => {
+                const imgSrc = `/static/${entry.image}`;
+                return `
+                <div class="log-row text-left">
+                    <div class="thumb-wrap" data-src="${imgSrc}" title="Click to expand">
+                        <img src="${imgSrc}" alt="${entry.status}" loading="lazy" />
+                    </div>
+                    <div>
+                        <span class="log-badge ${badgeClass(entry.status)}">${entry.status}</span>
+                    </div>
+                    <div class="text-xs text-cyan-600 font-mono whitespace-nowrap">${entry.date}</div>
+                    <div class="text-xs text-cyan-400 font-mono font-bold whitespace-nowrap">${entry.time}</div>
+                </div>`;
+            }).join('');
+
+            body.querySelectorAll('.thumb-wrap').forEach(el => {
+                el.addEventListener('click', () => openModal(el.dataset.src));
+            });
+        }
+
+        // ── Fetch ──
+        async function fetchLogs() {
+            try {
+                const res  = await fetch('/api/logs');
+                const data = await res.json();
+                allLogs = data.logs || [];
+                applyAndRender();
+            } catch {}
+        }
+
+        // ── Clear ──
+        document.getElementById('clearBtn').addEventListener('click', async () => {
+            if (!confirm('Clear all detection logs and captured images?')) return;
+            await fetch('/api/logs/clear', { method: 'POST' });
+            allLogs = [];
+            applyAndRender();
+        });
+
+        // ── Init & auto-refresh ──
+        lucide.createIcons();
+        fetchLogs();
+        setInterval(fetchLogs, 5000);
+    </script>
+</body>
+</html>
